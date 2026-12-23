@@ -2,6 +2,12 @@
 
 MarksCheck checks university coursework against the module's own brief and marking rubric. It is a command line tool written in C# on .NET 8, built for one student on the Warwick MSc in Artificial Intelligence (a team coded project plus an individual written report per module).
 
+## Why it exists
+
+MarksCheck is meant to help students aim for a first (undergraduate) or a distinction of 70%+ (postgraduate) **without using AI to write or edit their work**. It shows you which rubric items your report or code is missing or only partly covers, and roughly how many marks those gaps are costing. You then close the gaps yourself, and you learn from doing it. It points at gaps and never fills them.
+
+It is a checklist reviewer, not a guarantee. It can tell you whether a rubric item is present, not how good your work is, and a marker's judgement can differ from the model's. Always check your university's policy on using AI tools with assessed work.
+
 It works in two stages:
 
 1. `markscheck init` sends a module's brief and rubric to the Anthropic API once and saves two cached rule files, one for the code component and one for the report component.
