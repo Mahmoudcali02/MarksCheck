@@ -1,4 +1,4 @@
-﻿using MarksCheck.Cli;
+using MarksCheck.Cli;
 using MarksCheck.Commands;
 using MarksCheck.Services;
 
@@ -41,6 +41,8 @@ internal static class Program
                 "init" => await InitCommand.RunAsync(ctx, parsed, ct),
                 "check-code" => await CheckCodeCommand.RunAsync(ctx, parsed, ct),
                 "check-report" => await CheckReportCommand.RunAsync(ctx, parsed, ct),
+                "install-hook" => HookCommands.Install(ctx, parsed),
+                "uninstall-hook" => HookCommands.Uninstall(ctx),
                 "list" => ListCommand.Run(ctx),
                 "show" => ShowCommand.Run(ctx, parsed),
                 "history" => HistoryCommand.Run(ctx, parsed),
