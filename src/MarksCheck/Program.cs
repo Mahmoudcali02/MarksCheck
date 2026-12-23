@@ -40,6 +40,7 @@ internal static class Program
             {
                 "init" => await InitCommand.RunAsync(ctx, parsed, ct),
                 "check-code" => await CheckCodeCommand.RunAsync(ctx, parsed, ct),
+                "check-report" => await CheckReportCommand.RunAsync(ctx, parsed, ct),
                 "list" => ListCommand.Run(ctx),
                 "show" => ShowCommand.Run(ctx, parsed),
                 "history" => HistoryCommand.Run(ctx, parsed),
