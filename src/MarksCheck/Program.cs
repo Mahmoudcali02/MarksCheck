@@ -27,7 +27,6 @@ internal static class Program
 
     internal static async Task<int> RunAsync(string[] args, CommandContext ctx, CancellationToken ct)
     {
-        await Task.CompletedTask; // no async commands exist yet
         try
         {
             if (ArgParser.IsHelp(args))
@@ -39,6 +38,7 @@ internal static class Program
             var parsed = ArgParser.Parse(args);
             return parsed.Command switch
             {
+                "init" => await InitCommand.RunAsync(ctx, parsed, ct),
                 "list" => ListCommand.Run(ctx),
                 "show" => ShowCommand.Run(ctx, parsed),
                 "history" => HistoryCommand.Run(ctx, parsed),
