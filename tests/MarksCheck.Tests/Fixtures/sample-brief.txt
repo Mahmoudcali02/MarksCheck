@@ -1,0 +1,3 @@
+WM9XX Booking System Coursework
+Component A (30% of the module): a team coded project. Build a room booking system in Python with input validation and a README explaining how to run it.
+Component B (70% of the module): an individual report of up to 2000 words with an introduction, a critical evaluation of the design and a reference list in Harvard style.
