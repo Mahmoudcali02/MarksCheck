@@ -21,7 +21,7 @@ internal static class CheckReportCommand
         if (string.IsNullOrWhiteSpace(extracted.FullText))
             throw MarksCheckException.MissingInput("the report has no text to check.");
 
-        var client = ctx.CreateAiClient(0);
+        var client = ctx.CreateAiClient();
         var result = await CheckEngine.RunAsync(client, rules, "REPORT", extracted.FullText, ct);
         result.Warnings.AddRange(extracted.Warnings);
         result.WordCount = ReportExtractor.CountWords(extracted.Body);

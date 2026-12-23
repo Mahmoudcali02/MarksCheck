@@ -11,33 +11,31 @@ internal sealed class AnthropicClient : IAiClient
 {
     public const string Endpoint = "https://api.anthropic.com/v1/messages";
     public const string ApiVersion = "2023-06-01";
-    public const int MaxTokens = 8192;
+    public const int MaxTokens = 16000; // thinking counts toward this limit too
     public const int MaxAttempts = 3;
-    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(180);
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(600);
     private static readonly int[] BackoffSeconds = [2, 4, 8];
     private static readonly HashSet<int> RetryableStatuses = [429, 500, 502, 503, 529];
 
     private readonly HttpClient _http;
     private readonly string _apiKey;
     private readonly string _model;
-    private readonly double? _temperature;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
-    public AnthropicClient(HttpClient http, string apiKey, string model, double? temperature,
+    public AnthropicClient(HttpClient http, string apiKey, string model,
         Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _http = http;
         _apiKey = apiKey;
         _model = model;
-        _temperature = temperature;
         _delay = delay ?? ((span, ct) => Task.Delay(span, ct));
     }
 
     public static HttpClient CreateHttpClient() => new() { Timeout = RequestTimeout };
 
-    public async Task<JsonElement> CallToolAsync(string system, string user, ToolSpec tool, CancellationToken ct)
+    public async Task<JsonElement> GetJsonAsync(string system, string user, OutputSchema schema, CancellationToken ct)
     {
-        var body = BuildBody(system, user, tool);
+        var body = BuildBody(system, user, schema);
 
         for (var attempt = 1; ; attempt++)
         {
@@ -55,7 +53,7 @@ internal sealed class AnthropicClient : IAiClient
                 var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
                 if (response.IsSuccessStatusCode)
-                    return ExtractToolInput(text, tool);
+                    return ExtractJson(text);
 
                 var status = (int)response.StatusCode;
                 failure = $"the API returned status {status}: {Redact(ErrorMessage(text))}";
@@ -81,27 +79,20 @@ internal sealed class AnthropicClient : IAiClient
         }
     }
 
-    private string BuildBody(string system, string user, ToolSpec tool)
-    {
-        var root = new JsonObject
+    private string BuildBody(string system, string user, OutputSchema schema) =>
+        new JsonObject
         {
             ["model"] = _model,
             ["max_tokens"] = MaxTokens,
             ["system"] = system,
             ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = user }),
-            ["tools"] = new JsonArray(new JsonObject
+            ["output_config"] = new JsonObject
             {
-                ["name"] = tool.Name,
-                ["description"] = tool.Description,
-                ["input_schema"] = tool.InputSchema.DeepClone(),
-            }),
-            ["tool_choice"] = new JsonObject { ["type"] = "tool", ["name"] = tool.Name },
-        };
-        if (_temperature is { } t) root["temperature"] = t;
-        return root.ToJsonString();
-    }
+                ["format"] = new JsonObject { ["type"] = "json_schema", ["schema"] = schema.Schema.DeepClone() },
+            },
+        }.ToJsonString();
 
-    private JsonElement ExtractToolInput(string responseText, ToolSpec tool)
+    private static JsonElement ExtractJson(string responseText)
     {
         JsonDocument doc;
         try
@@ -116,24 +107,38 @@ internal sealed class AnthropicClient : IAiClient
         using (doc)
         {
             var root = doc.RootElement;
-            if (root.TryGetProperty("stop_reason", out var stop) && stop.GetString() == "max_tokens")
+            var stop = root.TryGetProperty("stop_reason", out var reason) ? reason.GetString() : null;
+            if (stop == "max_tokens")
                 throw MarksCheckException.Api("the reply was cut short because it hit the length limit. Try a smaller codebase or report.");
+            if (stop == "refusal")
+                throw MarksCheckException.Api("the model declined to answer this request.");
+            // Only a completed turn is guaranteed to match the schema.
+            if (stop != "end_turn")
+                throw MarksCheckException.Api($"the model did not finish its reply (stop reason: {stop ?? "none"}).");
 
+            // Thinking blocks can come first, so look for the text block rather than taking the first one.
             if (root.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
             {
                 foreach (var block in content.EnumerateArray())
                 {
-                    if (block.TryGetProperty("type", out var type) && type.GetString() == "tool_use"
-                        && block.TryGetProperty("name", out var name) && name.GetString() == tool.Name
-                        && block.TryGetProperty("input", out var input))
+                    if (block.TryGetProperty("type", out var type) && type.GetString() == "text"
+                        && block.TryGetProperty("text", out var text))
                     {
-                        return input.Clone();
+                        try
+                        {
+                            using var reply = JsonDocument.Parse(text.GetString() ?? "");
+                            return reply.RootElement.Clone();
+                        }
+                        catch (JsonException)
+                        {
+                            throw MarksCheckException.Api("the model reply was not valid JSON.");
+                        }
                     }
                 }
             }
         }
 
-        throw MarksCheckException.Api($"the API reply did not contain a {tool.Name} tool call.");
+        throw MarksCheckException.Api("the API reply did not contain any output.");
     }
 
     private static string ErrorMessage(string body)

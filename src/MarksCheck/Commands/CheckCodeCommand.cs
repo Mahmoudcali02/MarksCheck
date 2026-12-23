@@ -25,7 +25,7 @@ internal static class CheckCodeCommand
         if (snapshot.Files.Count == 0)
             throw MarksCheckException.MissingInput($"no source files found in {root}. Use --path to point at the project folder.");
 
-        var client = ctx.CreateAiClient(0);
+        var client = ctx.CreateAiClient();
         var result = await CheckEngine.RunAsync(client, rules, "CODEBASE", snapshot.ToPrompt(), ct);
         result.SkippedFiles = snapshot.Skipped;
 

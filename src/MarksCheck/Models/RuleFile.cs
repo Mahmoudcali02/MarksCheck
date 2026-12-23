@@ -46,7 +46,7 @@ internal sealed class RuleFile
     public List<Rule> Rules { get; set; } = new();
 }
 
-/// <summary>What the model returns from the save_rules tool call (no ids yet).</summary>
+/// <summary>What the model returns for the rules schema (no ids yet).</summary>
 internal sealed class SaveRulesReply
 {
     public double ComponentWeight { get; set; }

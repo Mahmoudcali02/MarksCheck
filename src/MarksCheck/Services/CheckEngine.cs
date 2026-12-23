@@ -20,7 +20,7 @@ internal static class CheckEngine
         var user = Prompts.CheckUser(rules, workLabel, work);
 
         // Deserialise straight away: the element is only read here, never kept.
-        var element = await client.CallToolAsync(system, user, ToolSchemas.ReportFindings, ct).ConfigureAwait(false);
+        var element = await client.GetJsonAsync(system, user, OutputSchemas.ReportFindings, ct).ConfigureAwait(false);
         FindingsReply reply;
         try
         {

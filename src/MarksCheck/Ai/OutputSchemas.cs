@@ -2,11 +2,10 @@ using System.Text.Json.Nodes;
 
 namespace MarksCheck.Ai;
 
-internal static class ToolSchemas
+internal static class OutputSchemas
 {
-    public static readonly ToolSpec SaveRules = new(
-        "save_rules",
-        "Save the checklist of rules extracted from the brief and rubric.",
+    public static readonly OutputSchema SaveRules = new(
+        "rules",
         new JsonObject
         {
             ["type"] = "object",
@@ -33,15 +32,16 @@ internal static class ToolSchemas
                             ["rubricQuote"] = new JsonObject { ["type"] = "string", ["description"] = "A short phrase from the rubric that supports the rule." },
                         },
                         ["required"] = new JsonArray("name", "weight", "description", "evidenceHint", "rubricQuote"),
+                        ["additionalProperties"] = false,
                     },
                 },
             },
             ["required"] = new JsonArray("componentWeight", "rules"),
+            ["additionalProperties"] = false,
         });
 
-    public static readonly ToolSpec ReportFindings = new(
-        "report_findings",
-        "Report one finding for every rule id.",
+    public static readonly OutputSchema ReportFindings = new(
+        "findings",
         new JsonObject
         {
             ["type"] = "object",
@@ -65,9 +65,11 @@ internal static class ToolSchemas
                             ["evidence"] = new JsonObject { ["type"] = "string", ["description"] = "The file and function, or report section, that supports the decision." },
                         },
                         ["required"] = new JsonArray("ruleId", "status", "explanation", "evidence"),
+                        ["additionalProperties"] = false,
                     },
                 },
             },
             ["required"] = new JsonArray("findings"),
+            ["additionalProperties"] = false,
         });
 }

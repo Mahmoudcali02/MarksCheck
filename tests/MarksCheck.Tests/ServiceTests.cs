@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using MarksCheck.Ai;
 using MarksCheck.Cli;
 using MarksCheck.Commands;
@@ -129,7 +131,7 @@ public class CheckEngineTests
     [Fact]
     public async Task MapsFindingsByIdMarksMissingIdAndIgnoresUnknown()
     {
-        var fake = new FakeAiClient().Enqueue("report_findings", """
+        var fake = new FakeAiClient().Enqueue("findings", """
             {"findings":[
               {"ruleId":"R1","status":"met","explanation":"ok","evidence":"a.py"},
               {"ruleId":"R2","status":"partial","explanation":"dates only","evidence":"b.py"},
@@ -158,7 +160,7 @@ public class CheckEngineTests
     [Fact]
     public async Task BadReplyShapeIsAnApiError()
     {
-        var fake = new FakeAiClient().Enqueue("report_findings", """{"findings":[{"ruleId":"R1","status":"great"}]}""");
+        var fake = new FakeAiClient().Enqueue("findings", """{"findings":[{"ruleId":"R1","status":"great"}]}""");
         var ex = await Assert.ThrowsAsync<MarksCheckException>(() =>
             CheckEngine.RunAsync(fake, Rules(), "CODEBASE", "x", CancellationToken.None));
         Assert.Equal(ExitCodes.Api, ex.ExitCode);
@@ -210,22 +212,62 @@ public class AnthropicClientTests
     private static HttpResponseMessage Json(HttpStatusCode code, string body) =>
         new(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
-    private const string Ok = """{"stop_reason":"tool_use","content":[{"type":"text","text":"hi"},{"type":"tool_use","name":"report_findings","input":{"findings":[]}}]}""";
+    private const string Ok = """{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"{\"findings\":[]}"}]}""";
 
     private static AnthropicClient Client(StubHandler h) =>
-        new(new HttpClient(h), Key, "claude-sonnet-5-5", 0, (_, _) => Task.CompletedTask);
+        new(new HttpClient(h), Key, "claude-sonnet-5-5", (_, _) => Task.CompletedTask);
 
     [Fact]
-    public async Task SendsForcedToolCallWithHeaders()
+    public async Task SendsStructuredOutputRequestWithHeaders()
     {
         var h = new StubHandler(_ => Json(HttpStatusCode.OK, Ok));
-        var input = await Client(h).CallToolAsync("sys", "usr", ToolSchemas.ReportFindings, CancellationToken.None);
+        var input = await Client(h).GetJsonAsync("sys", "usr", OutputSchemas.ReportFindings, CancellationToken.None);
         Assert.Equal(0, input.GetProperty("findings").GetArrayLength()); // still usable after the response is gone
         Assert.Equal(Key, h.LastRequest!.Headers.GetValues("x-api-key").Single());
         Assert.Equal("2023-06-01", h.LastRequest.Headers.GetValues("anthropic-version").Single());
-        Assert.Contains("\"tool_choice\":{\"type\":\"tool\",\"name\":\"report_findings\"}", h.LastBody);
-        Assert.Contains("\"max_tokens\":8192", h.LastBody);
-        Assert.Contains("\"temperature\":0", h.LastBody);
+        Assert.Contains("\"max_tokens\":16000", h.LastBody);
+
+        using var body = JsonDocument.Parse(h.LastBody!);
+        var format = body.RootElement.GetProperty("output_config").GetProperty("format");
+        Assert.Equal("json_schema", format.GetProperty("type").GetString());
+        Assert.True(format.GetProperty("schema").GetProperty("properties").TryGetProperty("findings", out _));
+        foreach (var rejected in new[] { "temperature", "tool_choice", "tools" })
+            Assert.False(body.RootElement.TryGetProperty(rejected, out _), rejected);
+    }
+
+    [Theory]
+    [InlineData("SaveRules")]
+    [InlineData("ReportFindings")]
+    public void EveryObjectInTheSchemasForbidsExtraProperties(string which)
+    {
+        var schema = which == "SaveRules" ? OutputSchemas.SaveRules : OutputSchemas.ReportFindings;
+        var objects = 0;
+        void Walk(JsonNode? node)
+        {
+            if (node is not JsonObject o) return;
+            if (o["type"]?.GetValue<string>() == "object")
+            {
+                objects++;
+                Assert.False(o["additionalProperties"]!.GetValue<bool>());
+            }
+            foreach (var child in o) Walk(child.Value);
+        }
+        Walk(schema.Schema);
+        Assert.Equal(2, objects);
+    }
+
+    [Theory]
+    [InlineData("""{"stop_reason":"refusal","content":[]}""", "declined")]
+    [InlineData("""{"stop_reason":"schema_enforcement_failed","content":[]}""", "did not finish")]
+    [InlineData("""{"stop_reason":"end_turn","content":[]}""", "did not contain")]
+    [InlineData("""{"stop_reason":"end_turn","content":[{"type":"text","text":"not json"}]}""", "not valid JSON")]
+    public async Task UnusableRepliesAreReported(string reply, string expected)
+    {
+        var h = new StubHandler(_ => Json(HttpStatusCode.OK, reply));
+        var ex = await Assert.ThrowsAsync<MarksCheckException>(() =>
+            Client(h).GetJsonAsync("s", "u", OutputSchemas.ReportFindings, CancellationToken.None));
+        Assert.Contains(expected, ex.Message);
+        Assert.Equal(ExitCodes.Api, ex.ExitCode);
     }
 
     [Fact]
@@ -233,7 +275,7 @@ public class AnthropicClientTests
     {
         var n = 0;
         var h = new StubHandler(_ => ++n < 2 ? Json((HttpStatusCode)529, """{"error":{"message":"overloaded"}}""") : Json(HttpStatusCode.OK, Ok));
-        await Client(h).CallToolAsync("s", "u", ToolSchemas.ReportFindings, CancellationToken.None);
+        await Client(h).GetJsonAsync("s", "u", OutputSchemas.ReportFindings, CancellationToken.None);
         Assert.Equal(2, h.Calls);
     }
 
@@ -242,7 +284,7 @@ public class AnthropicClientTests
     {
         var h = new StubHandler(_ => Json((HttpStatusCode)529, "{\"error\":{\"message\":\"overloaded " + Key + "\"}}"));
         var ex = await Assert.ThrowsAsync<MarksCheckException>(() =>
-            Client(h).CallToolAsync("s", "u", ToolSchemas.ReportFindings, CancellationToken.None));
+            Client(h).GetJsonAsync("s", "u", OutputSchemas.ReportFindings, CancellationToken.None));
         Assert.Equal(3, h.Calls);
         Assert.Equal(ExitCodes.Api, ex.ExitCode);
         Assert.DoesNotContain(Key, ex.ToString());
@@ -253,7 +295,7 @@ public class AnthropicClientTests
     {
         var h = new StubHandler(_ => Json(HttpStatusCode.Unauthorized, """{"error":{"message":"invalid x-api-key"}}"""));
         await Assert.ThrowsAsync<MarksCheckException>(() =>
-            Client(h).CallToolAsync("s", "u", ToolSchemas.ReportFindings, CancellationToken.None));
+            Client(h).GetJsonAsync("s", "u", OutputSchemas.ReportFindings, CancellationToken.None));
         Assert.Equal(1, h.Calls);
     }
 
@@ -269,8 +311,8 @@ public class AnthropicClientTests
             r.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
             return r;
         });
-        var client = new AnthropicClient(new HttpClient(h), Key, "m", 0, (span, _) => { waited = span; return Task.CompletedTask; });
-        await client.CallToolAsync("s", "u", ToolSchemas.ReportFindings, CancellationToken.None);
+        var client = new AnthropicClient(new HttpClient(h), Key, "m", (span, _) => { waited = span; return Task.CompletedTask; });
+        await client.GetJsonAsync("s", "u", OutputSchemas.ReportFindings, CancellationToken.None);
         Assert.Equal(TimeSpan.FromSeconds(7), waited);
     }
 
@@ -279,7 +321,7 @@ public class AnthropicClientTests
     {
         var h = new StubHandler(_ => Json(HttpStatusCode.OK, """{"stop_reason":"max_tokens","content":[]}"""));
         var ex = await Assert.ThrowsAsync<MarksCheckException>(() =>
-            Client(h).CallToolAsync("s", "u", ToolSchemas.ReportFindings, CancellationToken.None));
+            Client(h).GetJsonAsync("s", "u", OutputSchemas.ReportFindings, CancellationToken.None));
         Assert.Contains("cut short", ex.Message);
     }
 }
@@ -294,9 +336,9 @@ public class InitAndCheckCommandTests
     {
         using var home = new TempDir();
         var fake = new FakeAiClient()
-            .Enqueue("save_rules", CodeReply).Enqueue("save_rules", ReportReply)
-            .Enqueue("save_rules", CodeReply).Enqueue("save_rules", ReportReply);
-        var ctx = Ctx.Make(home.Path, home.Path, _ => fake);
+            .Enqueue("rules", CodeReply).Enqueue("rules", ReportReply)
+            .Enqueue("rules", CodeReply).Enqueue("rules", ReportReply);
+        var ctx = Ctx.Make(home.Path, home.Path, () => fake);
         string[] args = ["init", "--module", "DEMO", "--brief", Fixtures.Path("sample-brief.txt"), "--rubric", Fixtures.Path("sample-rubric.txt")];
 
         Assert.Equal(0, await Program.RunAsync(args, ctx, CancellationToken.None));
@@ -317,13 +359,13 @@ public class InitAndCheckCommandTests
     public async Task InitAcceptsPastedTextEndingInEnd()
     {
         using var home = new TempDir();
-        var fake = new FakeAiClient().Enqueue("save_rules", """{"componentWeight":0,"rules":[]}""").Enqueue("save_rules", ReportReply);
-        var ctx = Ctx.Make(home.Path, home.Path, _ => fake, stdin: "the brief\nEND\nthe rubric\nEND\n");
+        var fake = new FakeAiClient().Enqueue("rules", """{"componentWeight":0,"rules":[]}""").Enqueue("rules", ReportReply);
+        var ctx = Ctx.Make(home.Path, home.Path, () => fake, stdin: "the brief\nEND\nthe rubric\nEND\n");
         Assert.Equal(0, await Program.RunAsync(["init", "--module", "demo"], ctx, CancellationToken.None));
         Assert.Empty(ctx.Storage.Load("demo", "code")!.Rules);
         Assert.Contains("the brief", File.ReadAllText(Path.Combine(home.Path, "sources", "demo.brief.txt")));
 
-        var run = Ctx.Make(home.Path, home.Path, _ => fake);
+        var run = Ctx.Make(home.Path, home.Path, () => fake);
         Assert.Equal(0, await Program.RunAsync(["check-code", "--module", "demo"], run, CancellationToken.None));
         Assert.Contains("no code rules", ((StringWriter)run.Out).ToString());
     }
@@ -335,14 +377,14 @@ public class InitAndCheckCommandTests
         using var project = new TempDir();
         Fixtures.CopyDir(Fixtures.Path("sample-project"), project.Path);
         Git.Init(project.Path);
-        var init =new FakeAiClient().Enqueue("save_rules", CodeReply).Enqueue("save_rules", ReportReply);
+        var init =new FakeAiClient().Enqueue("rules", CodeReply).Enqueue("rules", ReportReply);
         await Program.RunAsync(["init", "--module", "demo", "--brief", Fixtures.Path("sample-brief.txt"), "--rubric", Fixtures.Path("sample-rubric.txt")],
-            Ctx.Make(home.Path, home.Path, _ => init), CancellationToken.None);
+            Ctx.Make(home.Path, home.Path, () => init), CancellationToken.None);
 
-        var fake = new FakeAiClient().Enqueue("report_findings",
+        var fake = new FakeAiClient().Enqueue("findings",
             """{"findings":[{"ruleId":"R1","status":"partial","explanation":"dates only","evidence":"src/booking.py"},{"ruleId":"R2","status":"met","explanation":"","evidence":""}]}""");
         var output = new StringWriter();
-        var ctx = Ctx.Make(project.Path, home.Path, _ => fake, output: output);
+        var ctx = Ctx.Make(project.Path, home.Path, () => fake, output: output);
         Assert.Equal(0, await Program.RunAsync(["check-code", "--module", "demo"], ctx, CancellationToken.None));
 
         var text = output.ToString();
@@ -363,13 +405,13 @@ public class InitAndCheckCommandTests
     public async Task CheckReportPrintsWordCount()
     {
         using var home = new TempDir();
-        var init = new FakeAiClient().Enqueue("save_rules", CodeReply).Enqueue("save_rules", ReportReply);
+        var init = new FakeAiClient().Enqueue("rules", CodeReply).Enqueue("rules", ReportReply);
         await Program.RunAsync(["init", "--module", "demo", "--brief", Fixtures.Path("sample-brief.txt"), "--rubric", Fixtures.Path("sample-rubric.txt")],
-            Ctx.Make(home.Path, home.Path, _ => init), CancellationToken.None);
+            Ctx.Make(home.Path, home.Path, () => init), CancellationToken.None);
 
-        var fake = new FakeAiClient().Enqueue("report_findings", """{"findings":[{"ruleId":"R1","status":"met","explanation":"","evidence":""},{"ruleId":"R2","status":"missing","explanation":"no refs","evidence":""}]}""");
+        var fake = new FakeAiClient().Enqueue("findings", """{"findings":[{"ruleId":"R1","status":"met","explanation":"","evidence":""},{"ruleId":"R2","status":"missing","explanation":"no refs","evidence":""}]}""");
         var output = new StringWriter();
-        var ctx = Ctx.Make(home.Path, home.Path, _ => fake, output: output);
+        var ctx = Ctx.Make(home.Path, home.Path, () => fake, output: output);
         Assert.Equal(0, await Program.RunAsync(["check-report", "--module", "demo", "--file", Fixtures.Path("sample-report.docx")], ctx, CancellationToken.None));
         Assert.Contains("Word count: 9", output.ToString());
     }

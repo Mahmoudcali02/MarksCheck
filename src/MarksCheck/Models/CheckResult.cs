@@ -7,7 +7,7 @@ internal enum RuleStatus
     Missing,
 }
 
-/// <summary>One entry of the model's report_findings reply.</summary>
+/// <summary>One entry of the model's findings reply.</summary>
 internal sealed class ModelFinding
 {
     public string RuleId { get; set; } = "";

@@ -25,7 +25,7 @@ internal static class InitCommand
         var brief = ReadSource(ctx, args.Get("brief"), "brief");
         var rubric = ReadSource(ctx, args.Get("rubric"), "rubric");
 
-        var client = ctx.CreateAiClient(0);
+        var client = ctx.CreateAiClient();
         var hash = RuleBuilder.Hash(brief, rubric);
         var now = ctx.Clock();
         var built = new List<RuleFile>();
@@ -34,7 +34,7 @@ internal static class InitCommand
         foreach (var kind in new[] { Kinds.Code, Kinds.Report })
         {
             ctx.Out.WriteLine($"Reading the {kind} requirements...");
-            var element = await client.CallToolAsync(Prompts.InitSystem(kind), Prompts.InitUser(brief, rubric), ToolSchemas.SaveRules, ct);
+            var element = await client.GetJsonAsync(Prompts.InitSystem(kind), Prompts.InitUser(brief, rubric), OutputSchemas.SaveRules, ct);
 
             SaveRulesReply reply;
             try

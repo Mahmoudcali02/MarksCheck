@@ -13,6 +13,8 @@ It works in two stages:
 1. `markscheck init` sends a module's brief and rubric to the Anthropic API once and saves two cached rule files, one for the code component and one for the report component.
 2. `markscheck check-code` and `markscheck check-report` send your work plus the cached rules to the API and print every rule as **MISSING**, **PARTIAL** or **MET**, with an estimate of the marks the open items are costing.
 
+Each request uses the API's [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs): it sends a JSON Schema and the model's reply must follow it. A reply that is cut short, declined or otherwise unfinished is reported as an error instead of being read. If you override the model with `MARKSCHECK_MODEL`, pick one that supports structured outputs.
+
 **MarksCheck only reports.** It never edits your files, never writes coursework content or suggests wording, never blocks a `git push`, and never stores its rule files inside a coursework repository. Every word of the submitted work stays your own.
 
 ## Setup

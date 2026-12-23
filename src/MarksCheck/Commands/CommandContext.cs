@@ -19,20 +19,20 @@ internal sealed class CommandContext
     public bool Interactive { get; init; }
 
     /// <summary>Builds the AI client. Tests replace this with a fake.</summary>
-    public Func<double?, IAiClient>? AiFactory { get; init; }
+    public Func<IAiClient>? AiFactory { get; init; }
 
     public string Model => Env("MARKSCHECK_MODEL") is { Length: > 0 } m ? m : DefaultModel;
 
     public bool UseColor =>
         Interactive && string.IsNullOrEmpty(Env("NO_COLOR"));
 
-    public IAiClient CreateAiClient(double? temperature)
+    public IAiClient CreateAiClient()
     {
-        if (AiFactory is not null) return AiFactory(temperature);
+        if (AiFactory is not null) return AiFactory();
         var key = Env("ANTHROPIC_API_KEY");
         if (string.IsNullOrWhiteSpace(key))
             throw MarksCheckException.Config("ANTHROPIC_API_KEY is not set. Set it in your shell profile or Windows environment variables, then try again.");
-        return new AnthropicClient(AnthropicClient.CreateHttpClient(), key.Trim(), Model, temperature);
+        return new AnthropicClient(AnthropicClient.CreateHttpClient(), key.Trim(), Model);
     }
 
     public string ResolvePath(string path) => Path.GetFullPath(path, Cwd);

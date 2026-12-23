@@ -16,8 +16,7 @@ internal static class Prompts
                + "Also report this component’s share of the whole module mark as componentWeight. "
                + "Quote the rubric phrase that supports each rule. "
                + "Do not invent requirements that the brief and rubric do not state. "
-               + "If the module has no such component, call the tool with componentWeight 0 and an empty rules list. "
-               + "Call the save_rules tool with the result.";
+               + "If the module has no such component, reply with componentWeight 0 and an empty rules list.";
     }
 
     public static string InitUser(string brief, string rubric) =>
@@ -32,7 +31,7 @@ internal static class Prompts
                + "In the explanation, say in one or two plain sentences what is there or what is missing. "
                + "In evidence, name the file and function, or the report section, that supports the decision. "
                + "Do not rewrite or suggest wording for the student’s work. "
-               + "Call the report_findings tool with one finding for every rule id.";
+               + "Return exactly one finding for every rule id.";
     }
 
     public static string CheckUser(RuleFile rules, string workLabel, string work)

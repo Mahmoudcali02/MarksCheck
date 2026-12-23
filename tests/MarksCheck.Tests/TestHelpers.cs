@@ -63,7 +63,7 @@ internal static class Git
 
 internal static class Ctx
 {
-    public static CommandContext Make(string cwd, string home, Func<double?, MarksCheck.Ai.IAiClient>? ai = null,
+    public static CommandContext Make(string cwd, string home, Func<MarksCheck.Ai.IAiClient>? ai = null,
         Dictionary<string, string?>? env = null, string stdin = "", StringWriter? output = null)
     {
         env ??= new();
